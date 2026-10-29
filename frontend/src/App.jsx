@@ -16,6 +16,7 @@
     LogOut,
     Search,
     Download,
+    Trash2,
     UserRound,
     Save,
     Menu,
@@ -55,10 +56,12 @@
     );
 
     const [result, setResult] = useState(initialResult);
+  const [analysisMode, setAnalysisMode] = useState('sentiment');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [history, setHistory] = useState([]);
+    const [deletingHistoryId, setDeletingHistoryId] = useState(null);
     const [historySearch, setHistorySearch] = useState('');
     const [historySentiment, setHistorySentiment] = useState('all');
     const [profileName, setProfileName] = useState('');
@@ -135,6 +138,32 @@
       }
     }
 
+    async function deleteHistoryItem(item) {
+      const confirmed = window.confirm(
+        'Delete this analysis from your history? This will permanently remove it from the database.'
+      );
+      if (!confirmed) return;
+
+      if (!token) {
+        setError('Please sign in to delete a saved analysis.');
+        return;
+      }
+
+      setDeletingHistoryId(item.id);
+      setError('');
+      setNotice('');
+
+      try {
+        await api(`/history/${item.id}`, { method: 'DELETE', token });
+        setHistory((current) => current.filter((entry) => entry.id !== item.id));
+        setNotice('Analysis deleted from your history and database.');
+      } catch (e) {
+        setError(e.message || 'Could not delete this analysis.');
+      } finally {
+        setDeletingHistoryId(null);
+      }
+    }
+
     function signOut() {
       setToken('');
       setUser(null);
@@ -161,14 +190,15 @@
             data: batchRows.map((row) => [row.text]),
           });
           formData.append('file', new Blob([csvContent], { type: 'text/csv;charset=utf-8' }), 'moodmentor-upload.csv');
-          const data = await api('/analyze/csv', { method: 'POST', token, body: formData });
+          const endpoint = analysisMode === 'emotion' ? '/emotions/analyze/csv' : '/analyze/csv';
+          const data = await api(endpoint, { method: 'POST', token, body: formData });
           setBatchResults(data.results || []);
           setBatchProgress({
             total: data.total_rows ?? (data.results || []).length,
             successful: data.successful ?? 0,
             failed: data.failed ?? 0,
           });
-          setNotice(`CSV analysis completed: ${data.successful ?? 0} successful, ${data.failed ?? 0} failed.`);
+          setNotice(`${analysisMode === 'emotion' ? 'Emotion' : 'Sentiment'} CSV analysis completed: ${data.successful ?? 0} successful, ${data.failed ?? 0} failed.`);
           if (token) api('/history', { token }).then(setHistory).catch(() => {});
         } catch (e) {
           setError(e.message);
@@ -191,13 +221,14 @@
       setBusy(true);
 
       try {
-        const data = await api('/analyze', {
+        const endpoint = analysisMode === 'emotion' ? '/emotions/analyze' : '/analyze';
+        const data = await api(endpoint, {
           method: 'POST',
           token,
           body: JSON.stringify({ text, source: 'text' }),
         });
 
-        setResult(data);
+        setResult(analysisMode === 'emotion' ? { ...data, analysis_type: 'emotion' } : { ...data, analysis_type: 'sentiment' });
 
         if (token) {
           setHistory((old) =>
@@ -317,6 +348,9 @@
         compound: item.compound ?? '',
         token_count: item.token_count ?? '',
         processed_text: item.processed_text ?? '',
+        predicted_emotions: item.predicted_emotions ?? '',
+        confidence_scores: item.confidence_scores ? JSON.stringify(item.confidence_scores) : '',
+        model_name: item.model_name ?? '',
         created_at: item.created_at ?? new Date().toISOString(),
       }];
       const csv = Papa.unparse(report);
@@ -879,9 +913,9 @@
           {page === 'analyzer' && (
             <section className="workspace">
               <div className="page-intro">
-                <span className="eyebrow"> BASELINE NLP</span>
-                <h1>Text sentiment analyzer</h1>
-                <p>Bring your words. Get a simple, explainable view of their sentiment.</p>
+                <span className="eyebrow">{analysisMode === 'emotion' ? ' DISTILBERT' : 'BASELINE NLP'}</span>
+                <h1>{analysisMode === 'emotion' ? 'Deep emotion analyzer' : 'Text sentiment analyzer'}</h1>
+                <p>{analysisMode === 'emotion' ? 'Predict one of six emotions with your fine-tuned DistilBERT model.' : 'Bring your words. Get a simple, explainable view of their sentiment.'}</p>
               </div>
 
               <div className="workspace-grid">
@@ -894,6 +928,23 @@
                       <h2>Your text</h2>
                       <p>Write or paste a reflection below.</p>
                     </div>
+                  </div>
+
+                  <div className="analysis-mode-switch" role="group" aria-label="Analysis type">
+                    <button
+                      type="button"
+                      className={analysisMode === 'sentiment' ? 'mode-option active' : 'mode-option'}
+                      onClick={() => { setAnalysisMode('sentiment'); setResult(null); setBatchResults([]); setError(''); setNotice(''); }}
+                    >
+                      <Activity size={16} /> Sentiment (VADER)
+                    </button>
+                    <button
+                      type="button"
+                      className={analysisMode === 'emotion' ? 'mode-option active' : 'mode-option'}
+                      onClick={() => { setAnalysisMode('emotion'); setResult(null); setBatchResults([]); setError(''); setNotice(''); }}
+                    >
+                      <Brain size={16} /> Emotion (DistilBERT)
+                    </button>
                   </div>
 
                   <textarea
@@ -948,7 +999,7 @@
                       </>
                     ) : (
                       <>
-                        <Sparkles size={18} /> Analyze sentiment
+                        <Sparkles size={18} /> {analysisMode === 'emotion' ? 'Analyze emotion' : 'Analyze sentiment'}
                       </>
                     )}
                   </button>
@@ -966,7 +1017,7 @@
                     </span>
                     <div>
                       <h2>Analysis report</h2>
-                      <p>Your baseline sentiment overview.</p>
+                      <p>{analysisMode === 'emotion' ? 'Your six-class emotion prediction.' : 'Your baseline sentiment overview.'}</p>
                     </div>
                   </div>
 
@@ -980,14 +1031,22 @@
                       <p className="batch-hint">Each CSV text row is analyzed independently. IDs are sequential within this uploaded file.</p>
                       <div className="batch-table-wrap">
                         <table className="batch-table">
-                          <thead><tr><th>ID</th><th>Text</th><th>Sentiment</th><th>Compound</th><th>Status</th></tr></thead>
+                          <thead><tr><th>ID</th><th>Text</th><th>{analysisMode === 'emotion' ? 'Predicted emotion' : 'Sentiment'}</th><th>{analysisMode === 'emotion' ? 'Confidence' : 'Compound'}</th><th>Status</th></tr></thead>
                           <tbody>
                             {batchResults.map((item, index) => (
                               <tr key={`${item.row_number ?? index}-${index}`}>
                                 <td>{index + 1}</td>
                                 <td className="batch-text-cell">{item.text}</td>
-                                <td>{item.status === 'success' ? <span className={`batch-sentiment ${item.sentiment}`}>{item.sentiment}</span> : '—'}</td>
-                                <td>{item.status === 'success' && typeof item.compound === 'number' ? `${item.compound > 0 ? '+' : ''}${item.compound.toFixed(2)}` : '—'}</td>
+                                <td>{item.status === 'success' ? (
+                                  analysisMode === 'emotion'
+                                    ? <span className="emotion-chip">{Array.isArray(item.predicted_emotions) ? item.predicted_emotions.join(', ') : (item.predicted_emotion || item.emotion || 'Predicted')}</span>
+                                    : <span className={`batch-sentiment ${item.sentiment}`}>{item.sentiment}</span>
+                                ) : '—'}</td>
+                                <td>{item.status === 'success' ? (
+                                  analysisMode === 'emotion'
+                                    ? `${Math.round(Number(item.confidence ?? item.confidence_score ?? Object.values(item.confidence_scores || {})[0] ?? 0) * 100)}%`
+                                    : (typeof item.compound === 'number' ? `${item.compound > 0 ? '+' : ''}${item.compound.toFixed(2)}` : '—')
+                                ) : '—'}</td>
                                 <td>{item.status === 'success' ? <span className="batch-status success">Analyzed</span> : <span className="batch-status failed">{item.message || 'Failed'}</span>}</td>
                               </tr>
                             ))}
@@ -1007,6 +1066,52 @@
                         link.click();
                         URL.revokeObjectURL(url);
                       }}><FileText size={16} /> Download results CSV</button>
+                    </div>
+                  ) : result && (result.analysis_type === 'emotion' || result.predicted_emotions) ? (
+                    <div className="emotion-result">
+                      <div className="emotion-result-hero">
+                        <span className="result-label">PREDICTED EMOTION</span>
+                        <div className="emotion-result-title">
+                          <span className="emotion-emoji" aria-hidden="true">
+                            {{ joy: '😊', sadness: '😢', love: '💗', anger: '😠', fear: '😨', surprise: '😮' }[(result.predicted_emotions || [])[0]] || '🧠'}
+                          </span>
+                          <h3>{((result.predicted_emotions || ['unknown'])[0] || 'unknown').replace(/^./, (c) => c.toUpperCase())}</h3>
+                        </div>
+                        <p>DistilBERT classified the text into the most likely DAIR.AI emotion category.</p>
+                        <strong className="emotion-confidence">
+                          {Math.round(Number(Object.values(result.confidence_scores || {})[0] ?? 0) * 10000) / 100}%
+                          <small> confidence</small>
+                        </strong>
+                      </div>
+
+                      <div className="emotion-score-list">
+                        <h3>Emotion confidence scores</h3>
+                        {Object.entries(result.all_scores || result.confidence_scores || {}).sort((a, b) => Number(b[1]) - Number(a[1])).map(([label, score]) => (
+                          <div className="emotion-score-row" key={label}>
+                            <div><span>{label.replace(/^./, (c) => c.toUpperCase())}</span><b>{(Number(score) * 100).toFixed(2)}%</b></div>
+                            <div className="emotion-score-track"><i style={{ width: `${Math.max(0, Math.min(100, Number(score) * 100))}%` }} /></div>
+                          </div>
+                        ))}
+                        {Object.keys(result.all_scores || result.confidence_scores || {}).length < 2 && (
+                          <p className="emotion-score-note">The API response includes the predicted class confidence only. To display all six bars, expose the model's all_scores in the emotion API response schema.</p>
+                        )}
+                      </div>
+
+                      <div className="report-foot">
+                        <Check size={15} /> Emotion analysis completed
+                        {token ? ' for your signed-in account' : ' for this session'}
+                        <span>DistilBERT · DAIR.AI</span>
+                      </div>
+                      <button className="btn btn-secondary report-download" onClick={() => downloadSingleReport({
+                        id: result.id,
+                        text: result.original_text || text,
+                        predicted_emotions: (result.predicted_emotions || []).join(', '),
+                        confidence_scores: JSON.stringify(result.confidence_scores || {}),
+                        model_name: result.model_name || 'distilbert-dair-emotion',
+                        created_at: result.created_at || new Date().toISOString(),
+                      })}>
+                        <Download size={16} /> Download emotion report
+                      </button>
                     </div>
                   ) : result ? (
                     <>
@@ -1242,8 +1347,17 @@
                         <strong>{Number(item.compound) > 0 ? '+' : ''}{Number(item.compound || 0).toFixed(2)}</strong>
                         <ArrowRight size={17} />
                       </button>
-                      <button className="history-export" title="Download this report" onClick={() => downloadSingleReport(item)}>
+                      <button className="history-export" title="Download this report" aria-label="Download this report" onClick={() => downloadSingleReport(item)}>
                         <Download size={16} />
+                      </button>
+                      <button
+                        className="history-delete"
+                        title="Delete this analysis from the database"
+                        aria-label={`Delete analysis ${item.id}`}
+                        disabled={deletingHistoryId === item.id}
+                        onClick={() => deleteHistoryItem(item)}
+                      >
+                        {deletingHistoryId === item.id ? '…' : <Trash2 size={16} />}
                       </button>
                     </div>
                   ))}

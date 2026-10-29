@@ -35,6 +35,8 @@ Login and registration are included as a usable project foundation. Deep BERT/Di
    ```
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 
+http://127.0.0.1:8000/docs?utm_source=chatgpt.com#/ 
+
    If `py` is unavailable, use `python` instead. Edit `backend/.env` to match your PostgreSQL credentials.
 4. Frontend (new terminal):
    ```powershell

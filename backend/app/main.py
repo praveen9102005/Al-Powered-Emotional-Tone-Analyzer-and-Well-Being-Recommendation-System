@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .database import Base, engine, get_db
 from . import models, schemas
+
 from .config import CORS_ORIGINS
 from .security import (
     hash_password,
@@ -25,7 +26,7 @@ from .security import (
     decode_token,
 )
 from .nlp import analyze_text
-
+from . import emotion_db_models
 
 # --------------------------------------------------
 # APPLICATION SETUP
@@ -525,3 +526,44 @@ def history(
         .limit(50)
         .all()
     )
+
+
+from .emotion_routes import build_emotion_router
+
+app.include_router(
+    build_emotion_router(current_user, required_user)
+)
+
+
+
+@app.delete("/api/history/{analysis_id}")
+def delete_history_item(
+    analysis_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(required_user),
+):
+    record = (
+        db.query(models.Analysis)
+        .filter(
+            models.Analysis.id == analysis_id,
+            models.Analysis.user_id == user.id,
+        )
+        .first()
+    )
+
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Analysis not found in your history.",
+        )
+
+    try:
+        db.delete(record)
+        db.commit()
+        return {"message": "Analysis deleted successfully."}
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to delete analysis.",
+        )

@@ -1,7 +1,37 @@
+
+# Frontend
 node_modules/
 frontend/dist/
+
+# Python virtual environments
+.venv/
+venv/
 backend/.venv/
-backend/__pycache__/
-backend/.env
+
+# Python cache and test files
+__pycache__/
 *.pyc
 .pytest_cache/
+
+# Environment variables and secrets
+.env
+backend/.env
+
+# Hugging Face model weights
+*.safetensors
+*.bin
+*.pth
+*.pt
+
+# Model checkpoints
+checkpoint-*/
+
+# Training outputs
+training_output/
+runs/
+outputs/
+wandb/
+
+# Local trained model directory
+backend/models/distilbert-dair-emotion/
+git reset --soft origin/main
