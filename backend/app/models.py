@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Text, Float, DateTime, ForeignKey
+from sqlalchemy import Column, Integer, String, Text, Float, DateTime, ForeignKey, Boolean
 from sqlalchemy.orm import relationship
 from .database import Base
 
@@ -10,6 +10,8 @@ class User(Base):
     email = Column(String(255), unique=True, index=True, nullable=False)
     password_hash = Column(String(255), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    is_admin = Column(Boolean, default=False, nullable=False, server_default="false")
+    last_seen_at = Column(DateTime, nullable=True, index=True)
     analyses = relationship("Analysis", back_populates="user", cascade="all, delete-orphan")
 
 class Analysis(Base):

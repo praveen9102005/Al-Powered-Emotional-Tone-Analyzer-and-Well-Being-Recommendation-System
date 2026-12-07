@@ -1,0 +1,15 @@
+Metadata-Version: 2.4
+Name: EmotiSense
+Version: 1.4.0
+Summary: MoodMentor sentiment analysis package and command line interface
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+Requires-Dist: fastapi
+Requires-Dist: uvicorn
+Requires-Dist: sqlalchemy
+Requires-Dist: python-dotenv
+Requires-Dist: pydantic
+Requires-Dist: python-multipart
+Requires-Dist: vaderSentiment
+Requires-Dist: transformers
+Requires-Dist: torch

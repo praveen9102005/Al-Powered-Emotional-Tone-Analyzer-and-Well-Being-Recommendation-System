@@ -20,6 +20,7 @@ class UserOut(BaseModel):
     name: str
     email: EmailStr
     created_at: datetime
+    is_admin: bool = False
     model_config = ConfigDict(from_attributes=True)
 
 class TokenOut(BaseModel):

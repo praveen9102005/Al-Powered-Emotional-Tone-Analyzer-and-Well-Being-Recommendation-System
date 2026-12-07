@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "EmotiSense"
+version = "1.4.0"
+description = "MoodMentor sentiment analysis package and command line interface"
+readme = "README_MILESTONE4.md"
+requires-python = ">=3.10"
+dependencies = [
+  "fastapi", "uvicorn", "sqlalchemy", "python-dotenv", "pydantic",
+  "python-multipart", "vaderSentiment", "transformers", "torch"
+]
+
+[project.scripts]
+EmotiSense = "EmotiSense.cli:main"
+
+[tool.setuptools]
+packages = ["app", "EmotiSense"]

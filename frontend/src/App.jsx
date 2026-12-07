@@ -1,6 +1,9 @@
-  import React, { useEffect, useState } from 'react';
+  import React, { useEffect, useRef, useState } from 'react';
   import {
     Activity,
+    Gauge,
+    Play,
+    RotateCcw,
     ArrowRight,
     BarChart3,
     Clock3,
@@ -29,8 +32,90 @@
   } from 'lucide-react';
   import Papa from 'papaparse';
   import { api } from './api';
+  import DashboardVisuals from './DashboardVisuals';
+  import AdminPortal from './AdminPortal';
 
   const initialResult = null;
+
+  const MODEL_METRICS = [
+    { label: 'Accuracy', value: 92.6, display: '92.60%', color: '#6366f1' },
+    { label: 'Macro Precision', value: 89.08, display: '89.08%', color: '#06b6d4' },
+    { label: 'Macro Recall', value: 86.40, display: '86.40%', color: '#f59e0b' },
+    { label: 'Macro F1', value: 87.55, display: '87.55%', color: '#ec4899' },
+  ];
+
+  const EMOTION_LABELS = ['joy', 'sadness', 'love', 'anger', 'fear', 'surprise'];
+
+  function readScreenTime() {
+    try {
+      return JSON.parse(localStorage.getItem('emotisense_active_time') || '{}');
+    } catch {
+      return {};
+    }
+  }
+
+  function ScreenTimeFrequencyChart({ secondsByDay }) {
+    const maxSeconds = Math.max(3600, ...secondsByDay.map((day) => day.seconds));
+    const totalSeconds = secondsByDay.reduce((sum, day) => sum + day.seconds, 0);
+    const formatDuration = (seconds) => {
+      const minutes = Math.round(seconds / 60);
+      if (minutes < 60) return `${minutes} min`;
+      return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+    };
+    return (
+      <section className="dashboard-card screen-time-card">
+        <div className="dashboard-card-heading">
+          <div><span className="eyebrow">YOUR DIGITAL ROUTINE</span><h2>Screen time frequency</h2></div>
+          <span className="dashboard-heading-icon"><Clock3 size={19} /></span>
+        </div>
+        <div className="screen-time-summary"><strong>{formatDuration(totalSeconds)}</strong><span>Active time across the last 7 days</span></div>
+        <div className="screen-time-chart" role="img" aria-label="Active screen time per day over the last seven days">
+          {secondsByDay.map((day) => (
+            <div className="screen-time-bar-column" key={day.key}>
+              <span className="screen-time-bar-value">{day.seconds ? formatDuration(day.seconds) : '—'}</span>
+              <div className="screen-time-bar-track"><i style={{ height: `${Math.max(day.seconds ? 5 : 0, (day.seconds / maxSeconds) * 100)}%` }} /></div>
+              <span className="screen-time-day">{day.label}</span>
+            </div>
+          ))}
+        </div>
+        <p className="screen-time-footnote">Measured locally while this EmotiSense tab is visible and active. Time is stored only in this browser; it is not sent to the backend.</p>
+      </section>
+    );
+  }
+
+  function ModelEvaluationMetrics() {
+    const pie = `conic-gradient(${MODEL_METRICS.map((m, i) => `${m.color} ${i * 25}% ${(i + 1) * 25}%`).join(', ')})`;
+    return (
+      <section className="model-metrics-card">
+        <div className="model-metrics-heading"><div><span className="eyebrow">DISTILBERT · DAIR.AI</span><h3>Model Evaluation Metrics</h3><p>Performance on the 2,000-sample test dataset</p></div><span className="model-metrics-badge">3 epochs</span></div>
+        <div className="metrics-pie-layout">
+          <div className="metrics-donut" style={{ background: pie }} role="img" aria-label="Four model evaluation metrics shown as a four-colour doughnut chart"><div className="metrics-donut-center"><strong>4</strong><span>metrics</span></div></div>
+          <div className="metrics-pie-legend">{MODEL_METRICS.map(metric => <div className="metrics-legend-item" key={metric.label}><span className="metrics-legend-dot" style={{background:metric.color}}/><span>{metric.label}</span><strong>{metric.display}</strong></div>)}</div>
+        </div>
+        <div className="metrics-loss-row"><span><i/>Test Loss</span><strong>0.2307</strong><small>Lower is better</small></div>
+        <p className="model-metrics-note">Each coloured segment represents one evaluation metric. These are test-set results, not individual prediction confidence.</p>
+      </section>
+    );
+  }
+
+  function printHistoryReport(sentimentRows, emotionRows) {
+    const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const rows = [
+      ...sentimentRows.map((item) => ({ type: 'Sentiment', date: item.created_at, text: item.original_text, result: item.sentiment, score: item.compound })),
+      ...emotionRows.map((item) => ({ type: 'Emotion', date: item.created_at, text: item.original_text, result: (item.predicted_emotions || []).join(', '), score: '' })),
+    ];
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>MoodMentor History Report</title>
+      <style>body{font:12px Arial,sans-serif;color:#17233c;padding:28px}h1{font-size:22px}p{color:#64748b}
+      table{width:100%;border-collapse:collapse;margin-top:20px}th,td{border:1px solid #dbe2ee;padding:8px;text-align:left;vertical-align:top}
+      th{background:#f1f5fb}td{overflow-wrap:anywhere}.meta{font-size:10px;color:#64748b}@media print{button{display:none}}</style></head>
+      <body><h1>MoodMentor – Analysis History</h1><p>Generated ${esc(new Date().toLocaleString())} · ${rows.length} records</p>
+      <table><thead><tr><th>Type</th><th>Date</th><th>Input text</th><th>Result</th><th>Score</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td>${esc(r.type)}</td><td>${esc(r.date ? new Date(r.date).toLocaleString() : '')}</td><td>${esc(r.text)}</td><td>${esc(r.result)}</td><td>${esc(r.score)}</td></tr>`).join('')}
+      </tbody></table><p class="meta">Predictions are estimates and are not a clinical diagnosis.</p><script>window.onload=()=>window.print()</script></body></html>`;
+    const reportWindow = window.open('', '_blank');
+    if (!reportWindow) { alert('Allow pop-ups to generate the PDF report.'); return; }
+    reportWindow.document.open(); reportWindow.document.write(html); reportWindow.document.close();
+  }
 
   function App() {
     const [page, setPage] = useState('home');
@@ -55,12 +140,15 @@
       'I had a challenging morning, but I am proud that I stayed patient and finished my work.'
     );
 
+    const textareaRef = useRef(null);
     const [result, setResult] = useState(initialResult);
-  const [analysisMode, setAnalysisMode] = useState('sentiment');
+    const [analysisMode, setAnalysisMode] = useState('sentiment');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [history, setHistory] = useState([]);
+    const [emotionHistory, setEmotionHistory] = useState([]);
+    const [historyType, setHistoryType] = useState('all');
     const [deletingHistoryId, setDeletingHistoryId] = useState(null);
     const [historySearch, setHistorySearch] = useState('');
     const [historySentiment, setHistorySentiment] = useState('all');
@@ -70,11 +158,42 @@
     const [batchRows, setBatchRows] = useState([]);
     const [batchResults, setBatchResults] = useState([]);
     const [batchProgress, setBatchProgress] = useState(null);
+    const [batchRecommendations, setBatchRecommendations] = useState([]);
+    const [batchRecommendationBusy, setBatchRecommendationBusy] = useState(false);
     const [mobileOpen, setMobileOpen] = useState(false);
+    const [screenTimeData, setScreenTimeData] = useState(readScreenTime);
+    const [recommendations, setRecommendations] = useState([]);
+    const [recommendationAnalytics, setRecommendationAnalytics] = useState(null);
+    const [recommendationBusy, setRecommendationBusy] = useState(false);
+    const [recommendationError, setRecommendationError] = useState('');
+    const [recommendationNotice, setRecommendationNotice] = useState('');
+    const [benchmarkCount, setBenchmarkCount] = useState(500);
+    const [benchmarkBusy, setBenchmarkBusy] = useState(false);
+    const [benchmarkResult, setBenchmarkResult] = useState(null);
+    const [benchmarkError, setBenchmarkError] = useState('');
+
+    useEffect(() => {
+      const recordActiveTime = () => {
+        if (document.visibilityState !== 'visible') return;
+        const key = new Date().toISOString().slice(0, 10);
+        const next = readScreenTime();
+        next[key] = Number(next[key] || 0) + 15;
+        localStorage.setItem('emotisense_active_time', JSON.stringify(next));
+        setScreenTimeData(next);
+      };
+      const timer = window.setInterval(recordActiveTime, 15000);
+      const refresh = () => setScreenTimeData(readScreenTime());
+      document.addEventListener('visibilitychange', refresh);
+      return () => {
+        window.clearInterval(timer);
+        document.removeEventListener('visibilitychange', refresh);
+      };
+    }, []);
 
     useEffect(() => {
       if (token) {
         api('/history', { token }).then(setHistory).catch(() => {});
+        api('/emotions/history', { token }).then(setEmotionHistory).catch(() => {});
         api('/auth/me', { token })
           .then((profile) => {
             setProfileName(profile.name || '');
@@ -86,11 +205,26 @@
       }
     }, [token]);
 
+    useEffect(() => {
+      if (page === 'analyzer') {
+        const timer = window.setTimeout(() => {
+          textareaRef.current?.focus();
+          const length = textareaRef.current?.value.length ?? 0;
+          textareaRef.current?.setSelectionRange(length, length);
+        }, 50);
+
+        return () => window.clearTimeout(timer);
+      }
+    }, [page, analysisMode]);
+
     function go(next) {
       setPage(next);
       setMobileOpen(false);
       setError('');
       setNotice('');
+      if (next === 'recommendations' || next === 'analytics') {
+        window.setTimeout(() => loadRecommendationData(), 0);
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
@@ -164,10 +298,135 @@
       }
     }
 
+    async function deleteEmotionHistoryItem(item) {
+      const confirmed = window.confirm('Delete this emotion analysis permanently from the database?');
+      if (!confirmed) return;
+      if (!token) { setError('Please sign in to delete a saved emotion analysis.'); return; }
+      setDeletingHistoryId(item.id); setError(''); setNotice('');
+      try {
+        await api(`/emotions/history/${item.id}`, { method: 'DELETE', token });
+        setEmotionHistory((current) => current.filter((entry) => entry.id !== item.id));
+        setNotice('Emotion analysis deleted from the database.');
+      } catch (e) { setError(e.message || 'Could not delete this emotion analysis.'); }
+      finally { setDeletingHistoryId(null); }
+    }
+
+    async function loadRecommendationData() {
+      if (!token) return;
+      setRecommendationBusy(true);
+      setRecommendationError('');
+      try {
+        const [items, analytics] = await Promise.all([
+          api('/recommendations/history', { token }),
+          api('/recommendations/analytics', { token }),
+        ]);
+        setRecommendations(Array.isArray(items) ? items : []);
+        setRecommendationAnalytics(analytics);
+      } catch (e) {
+        setRecommendationError(e.message || 'Could not load recommendation data.');
+      } finally {
+        setRecommendationBusy(false);
+      }
+    }
+
+    async function generateRecommendations() {
+      if (!token) {
+        setRecommendationError('Please sign in to save recommendations.');
+        setAuthMode('login');
+        go('auth');
+        return;
+      }
+      if (!result?.id || result?.analysis_type !== 'emotion') {
+        setRecommendationError('Run a Deep Emotion Analysis first, then generate suggestions from that result.');
+        return;
+      }
+      setRecommendationBusy(true);
+      setRecommendationError('');
+      setRecommendationNotice('');
+      try {
+        const data = await api('/recommend', {
+          method: 'POST',
+          token,
+          body: JSON.stringify({ emotion_analysis_id: result.id }),
+        });
+        setRecommendations((current) => [...(data.recommendations || []), ...current]);
+        setRecommendationNotice(data.message || 'Wellness suggestions generated.');
+        await loadRecommendationData();
+        go('recommendations');
+      } catch (e) {
+        setRecommendationError(e.message || 'Could not generate recommendations.');
+      } finally {
+        setRecommendationBusy(false);
+      }
+    }
+
+    async function generateBatchRecommendations() {
+      if (!token) {
+        setError('Please sign in to generate and save batch recommendations.');
+        return;
+      }
+      const counts = {};
+      batchResults.forEach((item) => {
+        if (item.status !== 'success') return;
+        const label = (item.predicted_emotions || [])[0];
+        if (label) counts[String(label).toLowerCase()] = (counts[String(label).toLowerCase()] || 0) + 1;
+      });
+      if (!Object.keys(counts).length) {
+        setError('No successful emotion predictions are available for recommendations.');
+        return;
+      }
+      setBatchRecommendationBusy(true);
+      setError('');
+      setNotice('');
+      try {
+        const data = await api('/recommend/batch', {
+          method: 'POST',
+          token,
+          body: JSON.stringify({ emotion_counts: counts }),
+        });
+        setBatchRecommendations(data.recommendations || []);
+        setNotice(data.message || 'Batch recommendations generated.');
+        await loadRecommendationData();
+      } catch (e) {
+        setError(e.message || 'Could not generate batch recommendations.');
+      } finally {
+        setBatchRecommendationBusy(false);
+      }
+    }
+
+    async function saveRecommendationFeedback(id, feedback) {
+      setRecommendationBusy(true);
+      setRecommendationError('');
+      setRecommendationNotice('');
+      try {
+        await api(`/recommendations/${id}/feedback`, {
+          method: 'PATCH',
+          token,
+          body: JSON.stringify({ feedback }),
+        });
+        setRecommendations((current) => current.map((item) =>
+          item.id === id ? { ...item, feedback } : item
+        ));
+        setBatchRecommendations((current) => current.map((item) =>
+          item.id === id ? { ...item, feedback } : item
+        ));
+        setRecommendationNotice(feedback === 'accepted'
+          ? 'Suggestion saved as accepted.'
+          : 'Suggestion marked as not for you.');
+        const analytics = await api('/recommendations/analytics', { token });
+        setRecommendationAnalytics(analytics);
+      } catch (e) {
+        setRecommendationError(e.message || 'Could not save your feedback.');
+      } finally {
+        setRecommendationBusy(false);
+      }
+    }
+
     function signOut() {
       setToken('');
       setUser(null);
       setHistory([]);
+      setEmotionHistory([]);
 
       localStorage.removeItem('mm_token');
       localStorage.removeItem('mm_user');
@@ -189,7 +448,7 @@
             fields: ['text'],
             data: batchRows.map((row) => [row.text]),
           });
-          formData.append('file', new Blob([csvContent], { type: 'text/csv;charset=utf-8' }), 'moodmentor-upload.csv');
+          formData.append('file', new Blob([csvContent], { type: 'text/csv;charset=utf-8' }), 'emotisense-upload.csv');
           const endpoint = analysisMode === 'emotion' ? '/emotions/analyze/csv' : '/analyze/csv';
           const data = await api(endpoint, { method: 'POST', token, body: formData });
           setBatchResults(data.results || []);
@@ -230,10 +489,10 @@
 
         setResult(analysisMode === 'emotion' ? { ...data, analysis_type: 'emotion' } : { ...data, analysis_type: 'sentiment' });
 
-        if (token) {
-          setHistory((old) =>
-            [data, ...old.filter((x) => x.id !== data.id)].slice(0, 50)
-          );
+        if (token && analysisMode === 'emotion') {
+          api('/emotions/history', { token }).then(setEmotionHistory).catch(() => {});
+        } else if (token) {
+          setHistory((old) => [data, ...old.filter((x) => x.id !== data.id)].slice(0, 50));
         }
       } catch (e) {
         setError(e.message);
@@ -248,6 +507,7 @@
       setBatchRows([]);
       setBatchResults([]);
       setBatchProgress(null);
+      setBatchRecommendations([]);
       if (!file) return;
 
       const ext = file.name.split('.').pop().toLowerCase();
@@ -369,7 +629,15 @@
         String(item.original_text || '').toLowerCase().includes(query) ||
         String(item.sentiment || '').toLowerCase().includes(query);
       const matchesSentiment = historySentiment === 'all' || item.sentiment === historySentiment;
-      return matchesSearch && matchesSentiment;
+      const matchesType = historyType === 'all' || historyType === 'sentiment';
+      return matchesSearch && matchesSentiment && matchesType;
+    });
+
+    const filteredEmotionHistory = emotionHistory.filter((item) => {
+      const query = historySearch.trim().toLowerCase();
+      const emotions = Array.isArray(item.predicted_emotions) ? item.predicted_emotions.join(' ') : '';
+      const matchesSearch = !query || String(item.original_text || '').toLowerCase().includes(query) || emotions.toLowerCase().includes(query);
+      return matchesSearch && (historyType === 'all' || historyType === 'emotion');
     });
 
     const sentimentColor =
@@ -386,6 +654,32 @@
       user?.fullName ||
       '';
 
+    async function runBenchmark() {
+      if (!token) { setBenchmarkError('Please sign in before running a benchmark.'); return; }
+      setBenchmarkBusy(true);
+      setBenchmarkError('');
+      setBenchmarkResult(null);
+      const samples = [
+        'I am feeling happy and positive today.',
+        'I am worried about my future and upcoming exams.',
+        'I feel sad and lonely this evening.',
+        'I am excited and motivated about my new project.',
+        'I am stressed about deadlines at work.',
+        'Today was peaceful, calm and relaxing.',
+        'I feel confident because I completed my tasks.',
+        'I am disappointed with the result but will try again.',
+      ];
+      const texts = Array.from({ length: benchmarkCount }, (_, index) => samples[index % samples.length]);
+      try {
+        const data = await api('/benchmark', { token, method: 'POST', body: JSON.stringify({ texts }) });
+        setBenchmarkResult(data);
+      } catch (err) {
+        setBenchmarkError(err.message || 'Benchmark request failed.');
+      } finally {
+        setBenchmarkBusy(false);
+      }
+    }
+
     const dashboardStats = {
       total: history.length,
       positive: history.filter((item) => item.sentiment === 'positive').length,
@@ -396,6 +690,12 @@
         : 0,
     };
     const sentimentTotal = Math.max(dashboardStats.total, 1);
+    const screenTimeDays = Array.from({ length: 7 }, (_, index) => {
+      const date = new Date();
+      date.setDate(date.getDate() - (6 - index));
+      const key = date.toISOString().slice(0, 10);
+      return { key, label: date.toLocaleDateString(undefined, { weekday: 'short' }), seconds: Number(screenTimeData[key] || 0) };
+    });
 
     return (
       <div className="app-shell">
@@ -403,14 +703,14 @@
           <button
             className="brand"
             onClick={() => go('home')}
-            aria-label="MoodMentor home"
+            aria-label="EmotiSense home"
           >
             <span className="brand-mark">
              <Sparkles size={22} />
             </span>
 
             <span>
-              Emoti<span className="brand-blue">Sense</span>
+              <span className="brand-blue">EmotiSense</span>
               <small>EMOTIONAL WELLNESS, WITH INSIGHT</small>
             </span>
           </button>
@@ -440,11 +740,24 @@
 
 
             {token && (
+              <>
+                <button onClick={() => go('recommendations')} className={page === 'recommendations' ? 'nav-active' : ''}>Suggestions</button>
+                <button onClick={() => go('analytics')} className={page === 'analytics' ? 'nav-active' : ''}>Analytics</button>
+              </>
+            )}
+
+            {token && (
               <button
                 onClick={() => go('history')}
                 className={page === 'history' ? 'nav-active' : ''}
               >
                 My history
+              </button>
+            )}
+
+            {token && (
+              <button onClick={() => go('benchmark')} className={page === 'benchmark' ? 'nav-active' : ''}>
+                Benchmark
               </button>
             )}
 
@@ -888,9 +1201,14 @@
                 <section className="dashboard-card sentiment-overview">
                   <div className="dashboard-card-heading"><div><span className="eyebrow">YOUR ACTIVITY</span><h2>Sentiment overview</h2></div><span className="dashboard-heading-icon"><BarChart3 size={19} /></span></div>
                   <p className="dashboard-muted">A breakdown of sentiment labels in your saved analysis history.</p>
-                  {[['Positive', dashboardStats.positive, 'positive'], ['Neutral', dashboardStats.neutral, 'neutral'], ['Negative', dashboardStats.negative, 'negative']].map(([label, value, key]) => (
-                    <div className="dashboard-bar-row" key={key}><div><span>{label}</span><b>{value} <small>({Math.round(value / sentimentTotal * 100)}%)</small></b></div><div className="dashboard-bar-track"><i className={`dashboard-bar-fill ${key}`} style={{ width: `${value / sentimentTotal * 100}%` }} /></div></div>
-                  ))}
+                  <div className="sentiment-pie-layout">
+                    <div className="sentiment-donut" style={{background:`conic-gradient(#10b981 0% ${dashboardStats.positive / sentimentTotal * 100}%, #64748b ${dashboardStats.positive / sentimentTotal * 100}% ${(dashboardStats.positive + dashboardStats.neutral) / sentimentTotal * 100}%, #f43f5e ${(dashboardStats.positive + dashboardStats.neutral) / sentimentTotal * 100}% 100%)`}} role="img" aria-label={`Sentiment distribution: positive ${Math.round(dashboardStats.positive / sentimentTotal * 100)} percent, neutral ${Math.round(dashboardStats.neutral / sentimentTotal * 100)} percent, negative ${Math.round(dashboardStats.negative / sentimentTotal * 100)} percent`}>
+                      <div className="sentiment-donut-center"><strong>{sentimentTotal ? history.length : 0}</strong><span>analyses</span></div>
+                    </div>
+                    <div className="sentiment-pie-legend">
+                      {[['Positive', dashboardStats.positive, 'positive', '#10b981'], ['Negative', dashboardStats.negative, 'negative', '#f43f5e'], ['Neutral', dashboardStats.neutral, 'neutral', '#64748b']].map(([label, value, key, color]) => <div className="metrics-legend-item" key={key}><span className="metrics-legend-dot" style={{background:color}}/><span>{label}</span><strong>{Math.round(value / sentimentTotal * 100)}%</strong><small>{value}</small></div>)}
+                    </div>
+                  </div>
                   {!history.length && <div className="dashboard-empty-note">Your chart will fill in after you sign in and save your first analysis.</div>}
                 </section>
 
@@ -906,6 +1224,12 @@
                 </section>
               </div>
 
+              <DashboardVisuals
+                history={history}
+                emotionHistory={emotionHistory}
+                screenTimeData={screenTimeData}
+              />
+
               <div className="dashboard-footer-note"><ShieldCheck size={16} /><span>Your insights are personal. Sentiment scores are language estimates, not a diagnosis.</span><button onClick={() => go('profile')}>Manage account</button></div>
             </section>
           )}
@@ -918,7 +1242,7 @@
                 <p>{analysisMode === 'emotion' ? 'Predict one of six emotions with your fine-tuned DistilBERT model.' : 'Bring your words. Get a simple, explainable view of their sentiment.'}</p>
               </div>
 
-              <div className="workspace-grid">
+              <div className={`workspace-grid analyzer-vertical${analysisMode === 'emotion' ? ' emotion-workspace' : ''}`}>
                 <section className="panel input-panel">
                   <div className="panel-title">
                     <span className="panel-icon">
@@ -948,6 +1272,7 @@
                   </div>
 
                   <textarea
+                    ref={textareaRef}
                     value={text}
                     onChange={(e) => {
                       setText(e.target.value);
@@ -1029,6 +1354,38 @@
                         <div><b>{batchProgress?.failed ?? 0}</b><span>Failed</span></div>
                       </div>
                       <p className="batch-hint">Each CSV text row is analyzed independently. IDs are sequential within this uploaded file.</p>
+                      {analysisMode === 'emotion' && (() => {
+                        const emotionCounts = batchResults.reduce((counts, item) => {
+                          if (item.status === 'success') {
+                            const label = (item.predicted_emotions || [])[0];
+                            if (label) counts[label] = (counts[label] || 0) + 1;
+                          }
+                          return counts;
+                        }, {});
+                        const chartTotal = Object.values(emotionCounts).reduce((sum, value) => sum + value, 0);
+                        const chartRows = Object.entries(emotionCounts).sort((a, b) => b[1] - a[1]);
+                        const topThree = chartRows.slice(0, 3);
+                        const palette = { joy: '#22c55e', sadness: '#6366f1', love: '#ec4899', anger: '#ef4444', fear: '#f59e0b', surprise: '#06b6d4' };
+                        let angle = 0;
+                        const donut = chartRows.map(([label, count]) => {
+                          const start = angle;
+                          angle += chartTotal ? count / chartTotal * 360 : 0;
+                          return `${palette[label] || '#94a3b8'} ${start}deg ${angle}deg`;
+                        }).join(', ');
+                        return (
+                          <div className="batch-insights">
+                            <div className="batch-insights-heading"><div><span className="eyebrow">CSV FILE INSIGHTS</span><h3>Emotion distribution</h3><p>{chartTotal.toLocaleString()} successfully analyzed rows grouped by predicted emotion.</p></div><span className="batch-insights-icon"><BarChart3 size={19}/></span></div>
+                            <div className="batch-chart-grid">
+                              <div className="batch-donut-card"><div className="batch-donut" style={{ background: chartRows.length ? `conic-gradient(${donut})` : '#e5e7eb' }}><div><b>{chartTotal}</b><span>rows</span></div></div><div className="batch-donut-legend">{chartRows.map(([label, count]) => <span key={label}><i style={{ background: palette[label] || '#94a3b8' }}/>{label}<b>{chartTotal ? Math.round(count * 100 / chartTotal) : 0}%</b></span>)}</div></div>
+                              <div className="batch-bars-card"><h4>Rows by emotion label</h4>{chartRows.map(([label, count]) => <div className="batch-bar-row" key={label}><span>{label}</span><div><i style={{ width: `${chartTotal ? count * 100 / chartTotal : 0}%`, background: palette[label] || '#94a3b8' }}/></div><b>{count}</b></div>)}</div>
+                            </div>
+                            <div className="batch-top-emotions"><div className="batch-insights-heading"><div><span className="eyebrow">MOST FREQUENT LABELS</span><h3>Top 3 priority emotions</h3></div></div><div className="batch-top-grid">{topThree.map(([label, count], index) => <div className="batch-top-card" key={label}><span>#{index + 1} PRIORITY</span><b>{label.replace(/^./, c => c.toUpperCase())}</b><strong>{count.toLocaleString()} rows</strong><small>{chartTotal ? (count * 100 / chartTotal).toFixed(1) : '0.0'}% of successful rows</small></div>)}</div></div>
+                            <div className="batch-recommend-action"><div><b>Recommendations for this CSV</b><p>Generate suggestions for the three most frequent emotions in this uploaded file.</p></div><button className="btn btn-primary" onClick={generateBatchRecommendations} disabled={batchRecommendationBusy || !token || !topThree.length}><Heart size={16}/>{batchRecommendationBusy ? 'Generating…' : 'Generate batch recommendations'}</button></div>
+                            {!token && <p className="batch-hint">Sign in to save batch recommendations and provide feedback.</p>}
+                            {batchRecommendations.length > 0 && <div className="batch-recommendations"><h3>Batch wellness recommendations</h3>{topThree.map(([label, count]) => <section className="batch-recommend-group" key={label}><div className="batch-recommend-group-title"><b>{label.replace(/^./, c => c.toUpperCase())}</b><span>{count} rows · {chartTotal ? (count * 100 / chartTotal).toFixed(1) : 0}%</span></div><div className="batch-recommend-grid">{batchRecommendations.filter(item => item.emotion === label).map(item => <article className="batch-recommend-card" key={item.id}><span>{item.category}</span><h4>{item.title}</h4><p>{item.suggestion}</p><div className="batch-feedback-actions"><button disabled={recommendationBusy || !!item.feedback} onClick={() => saveRecommendationFeedback(item.id, 'accepted')}>Accept</button><button disabled={recommendationBusy || !!item.feedback} onClick={() => saveRecommendationFeedback(item.id, 'rejected')}>Reject</button>{item.feedback && <small>{item.feedback}</small>}</div></article>)}</div></section>)}</div>}
+                          </div>
+                        );
+                      })()}
                       <div className="batch-table-wrap">
                         <table className="batch-table">
                           <thead><tr><th>ID</th><th>Text</th><th>{analysisMode === 'emotion' ? 'Predicted emotion' : 'Sentiment'}</th><th>{analysisMode === 'emotion' ? 'Confidence' : 'Compound'}</th><th>Status</th></tr></thead>
@@ -1062,7 +1419,7 @@
                         const url = URL.createObjectURL(blob);
                         const link = document.createElement('a');
                         link.href = url;
-                        link.download = 'moodmentor-analysis-results.csv';
+                        link.download = 'emotisense-analysis-results.csv';
                         link.click();
                         URL.revokeObjectURL(url);
                       }}><FileText size={16} /> Download results CSV</button>
@@ -1084,19 +1441,46 @@
                         </strong>
                       </div>
 
-                      <div className="emotion-score-list">
-                        <h3>Emotion confidence scores</h3>
-                        {Object.entries(result.all_scores || result.confidence_scores || {}).sort((a, b) => Number(b[1]) - Number(a[1])).map(([label, score]) => (
-                          <div className="emotion-score-row" key={label}>
-                            <div><span>{label.replace(/^./, (c) => c.toUpperCase())}</span><b>{(Number(score) * 100).toFixed(2)}%</b></div>
-                            <div className="emotion-score-track"><i style={{ width: `${Math.max(0, Math.min(100, Number(score) * 100))}%` }} /></div>
+                      {result.is_low_confidence === true && (
+                        <div className="emotion-uncertainty-warning" role="alert" aria-live="polite">
+                          <div className="emotion-uncertainty-warning-title">
+                            <span aria-hidden="true">⚠</span> Low-confidence prediction
                           </div>
-                        ))}
-                        {Object.keys(result.all_scores || result.confidence_scores || {}).length < 2 && (
-                          <p className="emotion-score-note">The API response includes the predicted class confidence only. To display all six bars, expose the model's all_scores in the emotion API response schema.</p>
-                        )}
+                          <p>
+                            {result.uncertainty_message ||
+                              'The model is uncertain about this prediction. Please provide more context. Do not treat this result as definitive.'}
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="emotion-insights-grid">
+                        <div className="emotion-score-list">
+                          <div className="emotion-score-heading"><div><span className="eyebrow">DISTILBERT · SIX LABELS</span><h3>Emotion confidence scores</h3></div><span className="emotion-score-count">6 labels</span></div>
+                          {EMOTION_LABELS.map((label) => {
+                            const scores = result.all_scores || result.confidence_scores || {};
+                            const raw = scores[label] ?? scores[label.toUpperCase()] ?? 0;
+                            const percent = Math.max(0, Math.min(100, Number(raw) * 100));
+                            return <div className={`emotion-score-row emotion-${label}`} key={label}>
+                              <div><span>{label.replace(/^./, (c) => c.toUpperCase())}</span><b>{percent.toFixed(2)}%</b></div>
+                              <div className="emotion-score-track"><i style={{ width: `${percent}%` }} /></div>
+                            </div>;
+                          })}
+                          {!result.all_scores && <p className="emotion-score-note">Only the predicted-class confidence is currently available from this response. Return <code>all_scores</code> from <code>/api/emotions/analyze</code> to populate all six real percentages.</p>}
+                        </div>
+                        <ModelEvaluationMetrics />
                       </div>
 
+                      <div className="milestone-recommend-cta">
+                        <div>
+                          <span className="eyebrow">MILESTONE 3 · PERSONALIZED SUPPORT</span>
+                          <h3>Turn insight into a gentle next step</h3>
+                          <p>Generate optional wellness suggestions from this saved emotion analysis.</p>
+                        </div>
+                        <button className="btn btn-primary" onClick={generateRecommendations} disabled={recommendationBusy || !token}>
+                          <Heart size={16} /> {recommendationBusy ? 'Generating…' : 'Get wellness suggestions'}
+                        </button>
+                        {!token && <small>Sign in to save recommendations and feedback.</small>}
+                      </div>
                       <div className="report-foot">
                         <Check size={15} /> Emotion analysis completed
                         {token ? ' for your signed-in account' : ' for this session'}
@@ -1249,6 +1633,59 @@
             </section>
           )}
 
+          {page === 'recommendations' && (
+            <section className="milestone-page">
+              <div className="milestone-page-heading">
+                <div><span className="eyebrow">MILESTONE 3 · PERSONALIZED WELLNESS</span><h1>Your suggestions, your choice.</h1><p>Small, optional ideas based on your emotion analysis. Keep what feels useful and leave the rest.</p></div>
+                <button className="btn btn-secondary" onClick={loadRecommendationData} disabled={recommendationBusy}><Activity size={16}/> Refresh</button>
+              </div>
+              {recommendationError && <div className="alert alert-error">{recommendationError}</div>}
+              {recommendationNotice && <div className="alert alert-success">{recommendationNotice}</div>}
+              <div className="milestone-summary-strip">
+                <div><span>Total suggestions</span><strong>{recommendationAnalytics?.total_recommendations ?? recommendations.length}</strong></div>
+                <div><span>Accepted</span><strong>{recommendationAnalytics?.accepted ?? 0}</strong></div>
+                <div><span>Still open</span><strong>{recommendationAnalytics?.pending ?? 0}</strong></div>
+              </div>
+              {recommendationBusy && !recommendations.length ? <div className="panel milestone-empty"><Activity/><h3>Loading your suggestions…</h3></div> :
+                recommendations.length ? <div className="recommendation-grid">
+                  {recommendations.map((item) => <article className="recommendation-card" key={item.id}>
+                    <div className="recommendation-card-top"><span className="recommendation-category">{item.category || 'Wellness'}</span><span className="recommendation-emotion">{item.emotion || 'Personal insight'}</span></div>
+                    <h2>{item.title}</h2><p>{item.suggestion}</p>
+                    <div className="recommendation-card-meta">{Number.isFinite(Number(item.confidence)) && <span>{(Number(item.confidence)*100).toFixed(1)}% model confidence</span>}<span>{item.created_at ? new Date(item.created_at).toLocaleDateString() : 'Saved suggestion'}</span></div>
+                    <div className="recommendation-actions">
+                      {item.feedback ? <span className={`feedback-status ${item.feedback}`}><Check size={14}/> {item.feedback === 'accepted' ? 'Accepted' : 'Marked not for me'}</span> :
+                        <><button className="btn btn-accept" disabled={recommendationBusy} onClick={() => saveRecommendationFeedback(item.id,'accepted')}>Accept suggestion</button><button className="btn btn-secondary" disabled={recommendationBusy} onClick={() => saveRecommendationFeedback(item.id,'rejected')}>Not for me</button></>}
+                    </div>
+                  </article>)}
+                </div> : <div className="panel milestone-empty"><span className="empty-icon"><Heart size={26}/></span><h2>No suggestions yet</h2><p>Complete a Deep Emotion Analysis, then choose “Get wellness suggestions” from the result.</p><button className="btn btn-primary" onClick={() => {setAnalysisMode('emotion');go('analyzer');}}>Analyze my emotions <ArrowRight size={16}/></button></div>}
+              <p className="wellness-disclaimer">These suggestions are optional wellness support, not a medical diagnosis or treatment. You decide what, if anything, is right for you.</p>
+            </section>
+          )}
+
+          {page === 'analytics' && (
+            <section className="milestone-page">
+              <div className="milestone-page-heading"><div><span className="eyebrow">MILESTONE 3 · FEEDBACK INSIGHTS</span><h1>Recommendation analytics</h1><p>Understand how you interact with your optional wellness suggestions.</p></div><button className="btn btn-secondary" onClick={loadRecommendationData} disabled={recommendationBusy}><Activity size={16}/> Refresh data</button></div>
+              {recommendationError && <div className="alert alert-error">{recommendationError}</div>}
+              <div className="analytics-kpi-grid">
+                <div className="analytics-kpi"><span>Total recommendations</span><strong>{recommendationAnalytics?.total_recommendations ?? 0}</strong><small>Generated for your account</small></div>
+                <div className="analytics-kpi accepted"><span>Accepted</span><strong>{recommendationAnalytics?.accepted ?? 0}</strong><small>Suggestions you chose</small></div>
+                <div className="analytics-kpi rejected"><span>Not for me</span><strong>{recommendationAnalytics?.rejected ?? 0}</strong><small>Suggestions declined</small></div>
+                <div className="analytics-kpi pending"><span>Awaiting feedback</span><strong>{recommendationAnalytics?.pending ?? 0}</strong><small>No response recorded</small></div>
+              </div>
+              <div className="analytics-content-grid">
+                <article className="panel analytics-panel"><span className="eyebrow">FEEDBACK OVERVIEW</span><h2>Response rates</h2><p>Rates are calculated only from recommendations with submitted feedback.</p>
+                  <div className="rate-row"><div><span>Acceptance rate</span><strong>{Number(recommendationAnalytics?.acceptance_rate ?? 0).toFixed(1)}%</strong></div><div className="rate-track"><i style={{width:`${Math.max(0,Math.min(100,Number(recommendationAnalytics?.acceptance_rate ?? 0)))}%`}}/></div></div>
+                  <div className="rate-row rejected"><div><span>Rejection rate</span><strong>{Number(recommendationAnalytics?.rejection_rate ?? 0).toFixed(1)}%</strong></div><div className="rate-track"><i style={{width:`${Math.max(0,Math.min(100,Number(recommendationAnalytics?.rejection_rate ?? 0)))}%`}}/></div></div>
+                  <div className="analytics-footnote">{recommendationAnalytics?.responded ?? 0} feedback responses · {recommendationAnalytics?.pending ?? 0} pending</div>
+                </article>
+                <article className="panel analytics-panel"><span className="eyebrow">EMOTION BREAKDOWN</span><h2>Suggestions by emotion</h2>
+                  {(recommendationAnalytics?.emotion_breakdown || []).length ? <div className="emotion-breakdown-list">{recommendationAnalytics.emotion_breakdown.map((item) => {const total=Math.max(1,Number(recommendationAnalytics.total_recommendations||0));const percent=Math.min(100,Number(item.count||0)/total*100);return <div className="emotion-breakdown-row" key={item.emotion}><div><span>{String(item.emotion).charAt(0).toUpperCase()+String(item.emotion).slice(1)}</span><strong>{item.count}</strong></div><div className="rate-track"><i style={{width:`${percent}%`}}/></div></div>;})}</div> : <p className="analytics-empty-copy">Emotion breakdown will appear after recommendations are generated.</p>}
+                </article>
+              </div>
+              <div className="panel analytics-note"><ShieldCheck size={18}/><p>These figures describe your interactions with EmotiSense suggestions. They do not measure mental-health outcomes or treatment effectiveness.</p></div>
+            </section>
+          )}
+
           {page === 'profile' && (
             <section className="history-page profile-page">
               <div className="page-intro">
@@ -1284,10 +1721,13 @@
               <div className="page-intro">
                 <span className="eyebrow">YOUR REFLECTION SPACE</span>
                 <h1>Analysis history</h1>
-                <p>Search, filter, reopen and export your recent sentiment analyses.</p>
+                <p>Search, filter, reopen and export sentiment and Deep Emotion Analyzer records.</p>
               </div>
 
               <div className="history-tools panel">
+                <select value={historyType} onChange={(e) => setHistoryType(e.target.value)} aria-label="Filter history by analysis type">
+                  <option value="all">All analysis types</option><option value="sentiment">Sentiment analysis</option><option value="emotion">Deep Emotion Analyzer</option>
+                </select>
                 <label className="history-search">
                   <Search size={17} />
                   <input
@@ -1323,6 +1763,9 @@
                   URL.revokeObjectURL(url);
                 }} disabled={!history.length}>
                   <Download size={16} /> Export history
+                </button>
+                <button className="btn btn-secondary" onClick={() => printHistoryReport(filteredHistory, filteredEmotionHistory)} disabled={!filteredHistory.length && !filteredEmotionHistory.length}>
+                  <FileText size={16} /> Export PDF
                 </button>
               </div>
 
@@ -1370,17 +1813,87 @@
                   <button className="btn btn-primary" onClick={() => go('analyzer')}>Analyze text <ArrowRight size={16} /></button>
                 </div>
               )}
+
+              {filteredEmotionHistory.length > 0 && (
+                <section className="emotion-history-section">
+                  <div className="emotion-history-heading"><div><span className="eyebrow"></span><h2>Deep Emotion Analyzer history</h2></div>
+                    <button className="btn btn-secondary" onClick={() => {
+                      const rows = filteredEmotionHistory.map((item) => ({ id: item.id, text: item.original_text || '', predicted_emotions: (item.predicted_emotions || []).join(', '), confidence_scores: JSON.stringify(item.confidence_scores || {}), model_name: item.model_name || '', created_at: item.created_at || '' }));
+                      const csv = Papa.unparse(rows); const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' }));
+                      const link = document.createElement('a'); link.href = url; link.download = 'emotisense-emotion-history.csv'; link.click(); URL.revokeObjectURL(url);
+                    }}><Download size={16} /> Export emotion history</button>
+                  </div>
+                  <div className="history-list">
+                    {filteredEmotionHistory.map((item) => {
+                      const predicted = Array.isArray(item.predicted_emotions) ? item.predicted_emotions.join(', ') : 'Unknown';
+                      const confidence = Object.entries(item.confidence_scores || {}).map(([label, value]) => `${label}: ${(Number(value) * 100).toFixed(2)}%`).join(' · ');
+                      return <div className="history-item history-item-row" key={`emotion-${item.id}`}>
+                        <button className="history-open" onClick={() => { setResult({ ...item, text: item.original_text, analysis_type: 'emotion', all_scores: item.confidence_scores }); setText(item.original_text || ''); setBatchRows([]); setAnalysisMode('emotion'); go('analyzer'); }}>
+                          <span className="history-sentiment neutral">🧠</span><span className="history-copy"><b>Deep Emotion Analyzer · {predicted}</b><small>{item.original_text || 'No text available'}</small><small>{item.created_at ? new Date(item.created_at).toLocaleString() : ''} · {confidence || 'Confidence unavailable'}</small><small>Model: {item.model_name || 'DistilBERT'}</small></span><ArrowRight size={17} />
+                        </button>
+                        <button className="history-export" title="Download this report" aria-label={`Download emotion analysis ${item.id}`} onClick={() => downloadSingleReport({ id: item.id, text: item.original_text, predicted_emotions: predicted, confidence_scores: JSON.stringify(item.confidence_scores || {}), model_name: item.model_name, created_at: item.created_at })}><Download size={16} /></button>
+                        <button className="history-delete" title="Delete this emotion analysis from the database" aria-label={`Delete emotion analysis ${item.id}`} disabled={deletingHistoryId === item.id} onClick={() => deleteEmotionHistoryItem(item)}>{deletingHistoryId === item.id ? '…' : <Trash2 size={16} />}</button>
+                      </div>;
+                    })}
+                  </div>
+                </section>
+              )}
             </section>
           )}
+
+          {page === 'benchmark' && token && (
+            <section className="page-section benchmark-page">
+              <div className="section-heading">
+                <span className="eyebrow">PERFORMANCE TESTING</span>
+                <h1>Benchmark testing</h1>
+                <p>Measure how quickly the current backend processes text entries through its sentiment analysis pipeline.</p>
+              </div>
+              <div className="benchmark-panel">
+                <div className="benchmark-panel-heading"><span className="benchmark-icon"><Gauge size={22}/></span><div><h2>Run analysis benchmark</h2><p>Authenticated requests are sent to your FastAPI backend.</p></div></div>
+                <label className="benchmark-label" htmlFor="benchmark-count">Number of entries</label>
+                <select id="benchmark-count" className="benchmark-select" value={benchmarkCount} onChange={(e) => setBenchmarkCount(Number(e.target.value))} disabled={benchmarkBusy}>
+                  <option value={10}>10 entries · Quick test</option>
+                  <option value={100}>100 entries · Intermediate test</option>
+                  <option value={250}>250 entries · Load test</option>
+                  <option value={500}>500 entries · Milestone target</option>
+                </select>
+                <div className="benchmark-actions">
+                  <button className="btn btn-primary" onClick={runBenchmark} disabled={benchmarkBusy}>
+                    {benchmarkBusy ? <><RotateCcw size={16} className="benchmark-spin"/> Running benchmark…</> : <><Play size={16}/> Start benchmark</>}
+                  </button>
+                  <span className="benchmark-target">Target: 500 entries in under 120 seconds</span>
+                </div>
+                {benchmarkError && <div className="benchmark-error" role="alert">{benchmarkError}</div>}
+                {benchmarkResult && (
+                  <div className="benchmark-results" aria-live="polite">
+                    <div className="benchmark-result-heading"><h3>Benchmark results</h3><span className={benchmarkResult.target_under_120_seconds && benchmarkResult.total === 500 ? 'benchmark-status pass' : 'benchmark-status'}>{benchmarkResult.target_under_120_seconds && benchmarkResult.total === 500 ? '500-entry target passed' : 'Test completed'}</span></div>
+                    <div className="benchmark-metrics">
+                      <div><strong>{benchmarkResult.total ?? 0}</strong><span>Total entries</span></div>
+                      <div><strong>{benchmarkResult.succeeded ?? 0}</strong><span>Succeeded</span></div>
+                      <div><strong>{benchmarkResult.failed ?? 0}</strong><span>Failed</span></div>
+                      <div><strong>{Number(benchmarkResult.elapsed_seconds || 0).toFixed(3)}s</strong><span>Execution time</span></div>
+                      <div><strong>{Number(benchmarkResult.entries_per_second || 0).toFixed(2)}</strong><span>Entries / second</span></div>
+                    </div>
+                    <p className="benchmark-result-note">{benchmarkResult.note || 'Results reflect this server, model and runtime.'}</p>
+                    {Array.isArray(benchmarkResult.errors) && benchmarkResult.errors.length > 0 && <details className="benchmark-error-list"><summary>View {benchmarkResult.errors.length} processing errors</summary><ul>{benchmarkResult.errors.slice(0, 10).map((item, index) => <li key={`${item.index}-${index}`}>Entry {item.index + 1}: {item.error}</li>)}</ul></details>}
+                  </div>
+                )}
+              </div>
+              <p className="benchmark-disclaimer">This test runs sentiment analysis on generated sample sentences. It does not measure DistilBERT emotion inference unless that model is part of the backend benchmark pipeline.</p>
+            </section>
+          )}
+
+          {page === 'admin' && <AdminPortal />}
         </main>
 
         <footer className="footer">
           <button className="footer-brand" onClick={() => go('home')}>
             <span className="brand-mark small-mark"><Sparkles size={17} /></span>
-            Emoti<span className="brand-blue">Sense</span>
+            <span className="brand-blue">EmotiSense</span>
           </button>
           <span>Built for self-reflection, not diagnosis.</span>
-          <span>EmotiSense · Text ingestion &amp; baseline sentiment</span>
+          <span>EmotiSense · AI emotional wellness</span>
+          <button type="button" className="footer-admin-link" onClick={() => go('admin')}>Admin portal</button>
         </footer>
       </div>
     );
